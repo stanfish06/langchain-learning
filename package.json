@@ -11,9 +11,12 @@
     "start": "node --env-file=.env dist/main.js"
   },
   "dependencies": {
+    "@langchain/langgraph-checkpoint-sqlite": "^1.0.3",
     "@langchain/openai": "^1.4.7",
+    "better-sqlite3": "^12.11.1",
     "fast-xml-parser": "^5.9.2",
     "firebase": "^12.15.0",
+    "gray-matter": "^4.0.3",
     "langchain": "^1.4.5",
     "zod": "^4.4.3"
   },

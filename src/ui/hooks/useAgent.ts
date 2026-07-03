@@ -11,7 +11,17 @@ let messageId = 0;
 export const useAgent = (agent: any) => {
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     const [isLoading, setIsLoading] = useState(false);
-
+    const sqliteWriteConfig = {
+        configurable: {
+            thread_id: "1",
+            checkpoint_ns: ""
+        }
+    };
+    const sqliteReadConfig = {
+        configurable: {
+            thread_id: "1"
+        }
+    };
     const sendToAgent = async (text: string) => {
         setMessages(previousMessages => [
             ...previousMessages,
@@ -22,7 +32,7 @@ export const useAgent = (agent: any) => {
         try {
             const result = await agent.invoke({
                 messages: [{ role: "user", content: text }],
-            });
+            }, sqliteWriteConfig);
             const content = result?.messages?.at(-1)?.content ?? result;
             response = typeof content === "string" ? content : JSON.stringify(content);
         } catch (err) {

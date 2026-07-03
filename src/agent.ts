@@ -3,6 +3,7 @@ import { pdfImageMiddleware } from "./pdf_middleware.js";
 import { promises as readline } from "node:readline";
 import { stdin, stdout } from "node:process";
 import { SqliteSaver } from "@langchain/langgraph-checkpoint-sqlite";
+import Database from "better-sqlite3";
 import { readFileTool, readPDFTool, renderPDFPagesTool, fetchPDFTool, fetchListsHNTool, fetchItemHNTool, searchQueryArxivTool } from "./tools.js";
 
 const SYS_PRMPT = `You are a research focused agent dedicated to find useful information from academic papers, news, blogs, and forums.
@@ -20,7 +21,8 @@ First call 'read_pdf_file' to get the text (HTML) and 'pageCount'. Many arXiv pa
 `;
 
 export const createMainAgent = async () => {
-    const checkpointer = SqliteSaver.fromConnString(":memory:");
+    const memory = new Database("index.db");
+    const checkpointer = new SqliteSaver(memory);
     const model = await initChatModel("openai:gpt-5.4-mini", {})
     const agent = createAgent({
         model: model,

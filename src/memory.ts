@@ -1,3 +1,7 @@
+import matter from "gray-matter";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { createHash } from "node:crypto";
 import type { Database } from "better-sqlite3";
 
 export const ensureMemorySchema = (db: Database) => {
@@ -57,13 +61,23 @@ export interface SearchFilters {
     before?: string;
 }
 
+// FTS5 MATCH has its own query syntax where bare '-', ':', '*' etc. are
+// operators ('write-through' errors as a column filter). Quote each term so
+// arbitrary text is always a valid query; quoted terms still get stemmed.
+const toFtsQuery = (query: string) =>
+    query
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((term) => `"${term.replace(/"/g, '""')}"`)
+        .join(" ");
+
 export const searchMemory = (db: Database, filters: SearchFilters, limit = 10): SearchHit[] => {
     const where: string[] = [];
     const params: Record<string, string | number> = { limit };
 
     if (filters.query) {
         where.push("sections MATCH @query");
-        params.query = filters.query;
+        params.query = toFtsQuery(filters.query);
     }
     if (filters.topic) {
         where.push("f.id IN (SELECT file_id FROM file_topics WHERE topic = @topic)");
@@ -96,4 +110,89 @@ export const searchMemory = (db: Database, filters: SearchFilters, limit = 10): 
     `;
     return (db.prepare(sql).all(params) as (SearchHit & { _pos?: number })[])
         .map(({ _pos, ...hit }) => hit);
+};
+
+export type memoryMarkdown = {
+    path: string,
+    frontmatter: {
+        title: string,
+        id: string,
+        type: "note" | "session",
+        author: {
+            name: string,
+        },
+        createdAt: string,
+        updatedAt: string,
+        topics: string[]
+    },
+    body: string,
+}
+
+const splitSections = (body: string): { heading: string; body: string }[] => {
+    const sections: { heading: string; body: string }[] = [];
+    let heading = "";
+    let lines: string[] = [];
+    const flush = () => {
+        const text = lines.join("\n").trim();
+        if (text || heading) sections.push({ heading, body: text });
+        lines = [];
+    };
+    for (const line of body.split("\n")) {
+        const match = line.match(/^##\s+(.*)/);
+        if (match) {
+            flush();
+            heading = (match[1] ?? "").trim();
+        } else {
+            lines.push(line);
+        }
+    }
+    flush();
+    if (sections.length === 0) sections.push({ heading: "", body: "" });
+    return sections;
+};
+
+export const indexMemory = (db: Database, memoryData: memoryMarkdown, hash: string) => {
+    const fm = memoryData.frontmatter;
+    db.transaction(() => {
+        db.prepare(`
+            INSERT INTO files (id, path, type, title, created, updated, hash)
+            VALUES (@id, @path, @type, @title, @created, @updated, @hash)
+            ON CONFLICT (id) DO UPDATE SET
+                path = excluded.path,
+                type = excluded.type,
+                title = excluded.title,
+                updated = excluded.updated,
+                hash = excluded.hash
+        `).run({
+            id: fm.id,
+            path: memoryData.path,
+            type: fm.type,
+            title: fm.title,
+            created: fm.createdAt,
+            updated: fm.updatedAt,
+            hash,
+        });
+
+        db.prepare("DELETE FROM sections WHERE file_id = ?").run(fm.id);
+        const insertSection = db.prepare(
+            "INSERT INTO sections (heading, body, file_id, position) VALUES (?, ?, ?, ?)");
+        splitSections(memoryData.body)
+            .forEach((s, i) => insertSection.run(s.heading, s.body, fm.id, i));
+
+        db.prepare("DELETE FROM file_topics WHERE file_id = ?").run(fm.id);
+        const insertTopic = db.prepare("INSERT OR IGNORE INTO topics (name) VALUES (?)");
+        const insertFileTopic = db.prepare(
+            "INSERT INTO file_topics (file_id, topic) VALUES (?, ?)");
+        for (const topic of fm.topics) {
+            insertTopic.run(topic);
+            insertFileTopic.run(fm.id, topic);
+        }
+    })();
+};
+
+export const writeMemory = async (db: Database, memoryData: memoryMarkdown) => {
+    const markdownString = matter.stringify(memoryData.body, memoryData.frontmatter);
+    await mkdir(dirname(memoryData.path), { recursive: true });
+    await writeFile(memoryData.path, markdownString);
+    indexMemory(db, memoryData, createHash("sha256").update(markdownString).digest("hex"));
 };

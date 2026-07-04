@@ -1,10 +1,73 @@
 import { tool } from "langchain";
 import * as z from "zod";
 import { readFile } from "node:fs/promises"
+import Database from "better-sqlite3"
 import { isNodeError, downloadPDF } from "./utils.js"
 import { listHN, itemHN } from "./firebase.js"
 import { searchQuery } from "./arxiv_client.js"
 import { parsePDF } from "./pdf.js"
+import { ensureMemorySchema, writeMemory } from "./memory.js"
+
+/* ========
+    Memory
+   ======== */
+const memoryDb = new Database("index.db");
+ensureMemorySchema(memoryDb);
+
+type SaveMemoryResult = {
+    path: string,
+    content: string,
+    error: string
+}
+
+const InputSchemaSaveMemory = z.object({
+    title: z.string(),
+    type: z.enum(["note", "session"]),
+    topics: z.array(z.string()),
+    content: z.string()
+});
+const toolFuncSaveMemory = z.function({
+    input: z.tuple([InputSchemaSaveMemory], z.unknown()),
+    output: z.unknown()
+});
+
+const saveMemory = toolFuncSaveMemory.implementAsync(
+    async ({ title, type, topics, content }, ..._extraArgs): Promise<SaveMemoryResult> => {
+        const id = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+        const today = new Date().toISOString().slice(0, 10);
+        const path = type === "session"
+            ? `memory/sessions/${today}-${id}.md`
+            : `memory/notes/${id}.md`;
+        try {
+            await writeMemory(memoryDb, {
+                path,
+                frontmatter: {
+                    id,
+                    title,
+                    type,
+                    author: { name: "agent" },
+                    createdAt: today,
+                    updatedAt: today,
+                    topics
+                },
+                body: content
+            });
+            return { path, content: `Saved memory '${id}' to ${path}`, error: "" };
+        } catch (error) {
+            const errorMsg = isNodeError(error) ? error.message : String(error);
+            return { path, content: "", error: errorMsg };
+        }
+    }
+)
+
+export const saveMemoryTool = tool(
+    saveMemory,
+    {
+        name: "save_memory",
+        description: "Save a memory as a markdown file and index it for later retrieval. Use type 'note' for durable facts (research interests, conclusions worth keeping) and 'session' for logs of what was searched/read/concluded. Structure the content with '##' sections. Reuse existing topics when one fits.",
+        schema: InputSchemaSaveMemory
+    }
+)
 
 /* ===========
     Read file

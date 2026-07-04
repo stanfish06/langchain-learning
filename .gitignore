@@ -1,5 +1,7 @@
 node_modules/
 dist/
+docs/
+memory/
 .env
 *.log
 coverage/

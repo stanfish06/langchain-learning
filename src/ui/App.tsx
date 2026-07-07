@@ -70,6 +70,43 @@ function MessageView({ message }: { message: ChatMessage }) {
             </Box>
         );
     }
+    if (message.role === "tool") {
+        const statusColor = message.status === "error"
+            ? "red"
+            : message.status === "finished"
+                ? "green"
+                : "yellow";
+
+        return (
+            <Box marginTop={1} flexDirection="column">
+                <Box>
+                    <Text color={statusColor}>tool </Text>
+                    <Text bold>{message.name ?? "unknown"}</Text>
+                    <Text dimColor> {message.status ?? "running"}</Text>
+                </Box>
+                {message.input && (
+                    <Box marginLeft={2}>
+                        <Text dimColor>args: </Text>
+                        <Text>{message.input}</Text>
+                    </Box>
+                )}
+                {message.output && (
+                    <Box marginLeft={2}>
+                        <Text dimColor>result: </Text>
+                        <Text>{message.output}</Text>
+                    </Box>
+                )}
+                {message.error && (
+                    <Box marginLeft={2}>
+                        <Text color="red">{message.error}</Text>
+                    </Box>
+                )}
+            </Box>
+        );
+    }
+    if (!message.text) {
+        return null;
+    }
     return (
         <Box marginTop={1}>
             <Text color="green">⏺ </Text>
